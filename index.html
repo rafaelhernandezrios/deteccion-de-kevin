@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Expresiones faciales · Demo local</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:5vh 5%;max-width:1050px;background:#101c29;color:#f6fafc;font:17px/1.5 system-ui}h1{font-size:clamp(2rem,5vw,3.4rem);letter-spacing:-.04em;line-height:1.08;margin:12px 0}small{color:#7ce0c7;letter-spacing:.12em}p{color:#c3d1de;max-width:68ch}main{display:grid;grid-template-columns:3fr 2fr;gap:28px;align-items:center;margin:32px 0}video{width:100%;aspect-ratio:4/3;object-fit:contain;background:#07111c;border-radius:20px;transform:scaleX(-1)}button{font:inherit;font-weight:650;padding:11px 18px;border-radius:10px;background:#7ce0c7;color:#081d25;border:0;cursor:pointer;margin:4px 6px 4px 0}button:disabled{opacity:.4;cursor:default}label{display:flex;justify-content:space-between}progress{display:block;width:100%;accent-color:#7ce0c7;height:12px;margin:4px 0 12px}#state{font-weight:600;color:white}@media(max-width:680px){main{grid-template-columns:1fr;gap:12px}}
+</style>
+<header><small>VISIÓN POR COMPUTADORA / DEMO</small>
+<h1>Expresiones faciales</h1>
+<p>Prueba con tu propio rostro. El modelo clasifica gestos visibles. Solo tú sabes cómo te sientes.</p></header>
+<main><section><video autoplay muted playsinline aria-label="Vista de cámara"></video>
+<p id="state" role="status">Cámara apagada</p>
+<button id="start">Iniciar cámara</button><button id="stop" disabled>Detener</button></section>
+<section id="scores" aria-label="Puntuaciones del modelo"></section></main>
+<footer><p>Las barras indican cuánto se parece la imagen a cada categoría del modelo. Prueba a cambiar la iluminación o el ángulo y observa qué varía.</p>
+<p>La demo descarga los modelos de jsDelivr. Procesa el video en este navegador, sin grabarlo ni enviarlo a un servidor. Usa la cámara con consentimiento y con una sola persona en el encuadre.</p></footer>
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
+<script>
+'use strict';
+const video=document.querySelector('video'), start=document.querySelector('#start'),
+ stopButton=document.querySelector('#stop'), state=document.querySelector('#state');
+const names={neutral:'Neutral',happy:'Alegría',surprised:'Sorpresa',sad:'Tristeza',angry:'Enojo',fearful:'Miedo',disgusted:'Desagrado'};
+const bars=Object.entries(names).map(([key,label])=>{
+ const row=document.createElement('label'), value=document.createElement('span'), bar=document.createElement('progress');
+ row.htmlFor=bar.id=key; row.append(label,value); bar.max=1;
+ document.querySelector('#scores').append(row,bar);
+ return {key,value,bar};
+});
+function render(scores){
+ for(const {key,value,bar} of bars){
+   bar.value=scores?.[key]??0;
+   value.textContent=scores?Math.round(bar.value*100)+'%':'—';
+ }
+}
+render();
+let session=0, timer, ready=false;
+function stop(message='Cámara apagada'){
+ session++; clearTimeout(timer);
+ video.srcObject?.getTracks().forEach(track=>track.stop());
+ video.srcObject=null; render(); state.textContent=message;
+ start.disabled=false; stopButton.disabled=true;
+}
+async function detect(id){
+ if(id!==session)return;
+ try{
+  const faces=await faceapi.detectAllFaces(video,new faceapi.TinyFaceDetectorOptions({inputSize:320,scoreThreshold:0.5})).withFaceExpressions();
+  if(id!==session)return;
+  render(faces.length===1?faces[0].expressions:null);
+  const status=faces.length===1?'Un rostro en cámara':faces.length?'Deja solo un rostro en cámara':'Buscando un rostro…';
+  if(state.textContent!==status)state.textContent=status;
+  timer=setTimeout(()=>detect(id),125);
+ }catch(error){if(id===session)stop('Falló el análisis. Prueba con otro navegador.');}
+}
+start.onclick=async()=>{
+ const id=++session;
+ start.disabled=true; stopButton.disabled=false;
+ try{
+  if(!navigator.mediaDevices?.getUserMedia)return stop('Abre la demo desde localhost o HTTPS.');
+  if(!ready){
+   state.textContent='Descargando modelos…';
+   const url='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model';
+   await Promise.all([faceapi.nets.tinyFaceDetector.loadFromUri(url),faceapi.nets.faceExpressionNet.loadFromUri(url)]);
+   ready=true;
+  }
+  if(id!==session)return;
+  state.textContent='Esperando permiso de cámara…';
+  const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480}},audio:false});
+  if(id!==session){stream.getTracks().forEach(track=>track.stop());return;}
+  stream.getVideoTracks()[0].onended=()=>{if(id===session)stop();};
+  video.srcObject=stream; await video.play(); await detect(id);
+ }catch(error){if(id===session)stop(ready?'Revisa el permiso de cámara y cierra otras apps que la usen.':'No se cargaron los modelos. Revisa tu conexión a jsDelivr.');}
+};
+stopButton.onclick=()=>stop();
+window.addEventListener('pagehide',()=>stop());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
+</script>
+</html>
